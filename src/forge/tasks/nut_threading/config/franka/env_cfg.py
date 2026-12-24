@@ -180,14 +180,6 @@ class NutRewardsCfg(RewardsCfg):
         func=mdp.insertion_bonus, weight=1.0, params={"depth": SUCCESS_DEPTH}
     )
 
-    # Cost for turning before the nut is in the thread, per radian beyond 75 degrees.
-    # Threaded nuts are more than 2.2 mm down, nuts that missed it 2.1 mm or less.
-    early_turn = RewTerm(
-        func=mdp.early_turn,
-        weight=-0.5,
-        params={"depth": 0.00215, "start_yaw": math.radians(75.0)},
-    )
-
     excess_force = RewTerm(func=mdp.excess_force, weight=-0.05)
     success_prediction = RewTerm(
         func=mdp.success_prediction_error,

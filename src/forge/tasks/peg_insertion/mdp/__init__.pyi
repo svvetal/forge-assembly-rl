@@ -16,7 +16,6 @@ from .observations import tip_yaw as tip_yaw
 
 from .observations import force_limit as force_limit
 from .rewards import action_change as action_change
-from .rewards import early_turn as early_turn
 from .rewards import excess_force as excess_force
 from .rewards import insertion_bonus as insertion_bonus
 from .rewards import is_inserted as is_inserted

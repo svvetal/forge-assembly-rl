@@ -97,23 +97,6 @@ def excess_force(env: ManagerBasedRLEnv) -> torch.Tensor:
     return (contact_force(env).norm(dim=1) - limit).clamp(min=0.0)
 
 
-def early_turn(env: ManagerBasedRLEnv, depth: float, start_yaw: float) -> torch.Tensor:
-    """Wrist turn beyond the start of the thread while the nut is not on it [rad].
-
-    A nut that caught the thread is always deeper than ``depth``. A nut that turned too
-    early stays higher, so this cost lasts until the wrist turns back.
-
-    Args:
-        depth: Depth below the bolt tip that only a threaded nut reaches [m].
-        start_yaw: Wrist yaw at which the turn may begin [rad].
-    """
-
-    term = env.action_manager.get_term("forge")
-    turn = (start_yaw - term._yaw(term.tip_pose())).clamp(min=0.0)
-
-    return turn * (~is_inserted(env, depth)).float()
-
-
 def action_change(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Size of the change in the smoothed action since the last policy step."""
 

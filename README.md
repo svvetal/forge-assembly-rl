@@ -12,7 +12,7 @@ Isaac Lab, trained on one laptop GPU. There are no cameras, and everything is in
 |---|---|---|---|---|
 | **Peg insertion**, 8 mm peg, 0.5 mm clearance | **98%** | 255 | 2.9 s | 99% |
 | **Gear meshing**, between two other gears | **99%** | 129 | 4.1 s | 99% |
-| **M16 nut threading**, still being improved | **84%** | 129 | 2.7 s | 84% |
+| **M16 nut threading**, still being improved | **86%** | 384 | 2.7 s | 86% |
 
 Measured under the paper's test conditions: a fixed controller, a 7.5 N force limit and up to 5 mm of position error. The
 paper reports results from a real robot, which is much harder, so these numbers are not a comparison with it.
@@ -50,7 +50,8 @@ entering the hole and full insertion. Force above the limit, jerky actions and w
 
 ## Where it still falls short
 
-- **Nut threading is not finished.** Failed nuts are mostly turned before the thread catches, and the policy still reports success.
+- **Nut threading is not finished.** Failed nuts are mostly turned before the thread catches, the policy never turns back, and it still
+  reports success. A penalty for turning early and harder starting angles did not fix this.
 - **It hardly reacts to the force limit.** Raising the limit from 5 to 10 N changes the mean force only from 6.7 to 7.6 N.
 - **One training seed** per task, and nothing here has run on a real robot.
 
