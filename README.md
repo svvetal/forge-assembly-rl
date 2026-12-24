@@ -1,0 +1,94 @@
+# Robotic assembly by touch
+
+**A robot arm fits a peg, meshes a gear and threads a nut without knowing exactly where the parts are.**
+It feels the contact force and searches. This is an independent reimplementation of NVIDIA's FORGE [[1]](#references) in
+Isaac Lab, trained on one laptop GPU. There are no cameras, and everything is in simulation.
+
+![Three trained policies: peg insertion, gear meshing and nut threading](docs/skills.gif)
+
+*The first recorded trial of each task, in real time. Orange is the part in the gripper.*
+
+| Task | Success | Trials | Mean time | "Done" signal correct |
+|---|---|---|---|---|
+| **Peg insertion**, 8 mm peg, 0.5 mm clearance | **98%** | 255 | 2.9 s | 99% |
+| **Gear meshing**, between two other gears | **99%** | 129 | 4.1 s | 99% |
+| **M16 nut threading**, still being improved | **84%** | 129 | 2.7 s | 84% |
+
+Measured under the paper's test conditions: a fixed controller, a 7.5 N force limit and up to 5 mm of position error. The
+paper reports results from a real robot, which is much harder, so these numbers are not a comparison with it.
+
+## The problem
+
+A robot that locates a hole with a camera is often wrong by a few millimetres, and an 8 mm peg in an 8.5 mm hole leaves only
+a quarter of a millimetre on each side. Scripted pushing inserted 13 to 37% of the pegs in my tests. FORGE trains a policy to
+search by touch instead, and adds two ideas:
+
+- **A force limit as an input.** The policy is told how hard it may push and pays a penalty for pushing harder.
+- **A "done" signal.** The policy predicts its own success, so the robot knows when to stop.
+
+## How it works
+
+| Part | What it does |
+|---|---|
+| **Observation** | 20 noisy values: tip position, yaw and velocity, contact force, force limit, last action |
+| **Policy** | 2-layer LSTM (1024 units) trained with PPO [[2]](#references). The critic sees the true state |
+| **Action** | target position, wrist yaw and predicted success, 15 times per second |
+| **Controller** | impedance control that turns the target into joint torques, 120 times per second |
+| **Randomisation** | stiffness, step size, lost joint force, friction, force limit, part positions and grip |
+
+The reward for closing the distance *d* to the goal is `1 / (exp(-a d) + b + exp(a d))` at three scales. Two bonuses mark
+entering the hole and full insertion. Force above the limit, jerky actions and wrong success predictions cost reward.
+
+## What went wrong, and how I fixed it
+
+- **The policy parked the peg beside the socket.** The first run inserted 0 of 64 pegs while the reward kept rising, because
+  the depth also counted next to the hole. Now it only counts over the hole.
+- **Gears turned together.** Neighbouring gears had too little friction, so their teeth never lined up. With the paper's
+  friction range, the same policy went from 82% to 99%.
+- **It said "done" too early with a soft controller.** Training on random controllers raised the share of correct signals
+  there from 32% to 66%.
+
+## Where it still falls short
+
+- **Nut threading is not finished.** Failed nuts are mostly turned before the thread catches, and the policy still reports success.
+- **It hardly reacts to the force limit.** Raising the limit from 5 to 10 N changes the mean force only from 6.7 to 7.6 N.
+- **One training seed** per task, and nothing here has run on a real robot.
+
+## Run it
+
+Put this repository next to an [Isaac Lab](https://github.com/isaac-sim/IsaacLab) checkout. I used commit `0e073af`.
+
+```bash
+git clone https://github.com/isaac-sim/IsaacLab.git
+git clone https://github.com/svvetal/forge-assembly-rl.git forge
+cd forge && uv sync
+
+# train the peg task; the gear and nut tasks work the same way
+uv run python scripts/train.py --task Forge-Peg-Insertion-Franka --num_envs 256 --max_iterations 200 --viz none
+
+# continue from a trained policy of another task
+uv run python scripts/train.py --task Forge-Gear-Meshing-Franka --num_envs 256 --max_iterations 150 --viz none --checkpoint <model.pt>
+
+# the paper's test: success, time, forces, precision and recall
+uv run python scripts/benchmark.py --task Forge-Peg-Insertion-Franka --viz none
+```
+
+Tasks: `Forge-Peg-Insertion-Franka`, `Forge-Gear-Meshing-Franka`, `Forge-Nut-Threading-Franka`. Training 256 robots needs about
+3.1 GB of GPU memory. The trained policies are not in this repository because each file is about 320 MB.
+
+| Path | What it holds |
+|---|---|
+| `src/forge/tasks/common/` | controller, grasp geometry, robot, scene and physics settings |
+| `src/forge/tasks/peg_insertion/` | observations, rewards and resets, and the peg environment |
+| `src/forge/tasks/gear_meshing/` | the gear environment, which inherits from the peg task |
+| `src/forge/tasks/nut_threading/` | the nut environment, which inherits from the peg task |
+| `scripts/` | training, evaluation, the paper's test and scene checks |
+
+## References
+
+1. [FORGE: Force-Guided Exploration for Robust Contact-Rich Manipulation under Uncertainty](https://arxiv.org/abs/2408.04587). M. Noseworthy, B. Tang, B. Wen, et al. 2024.
+2. [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347). J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov. 2017.
+3. [Factory: Fast Contact for Robotic Assembly](https://arxiv.org/abs/2205.03532). Y. Narang, K. Storey, I. Akinola, et al. RSS 2022.
+4. [IndustReal: Transferring Contact-Rich Assembly Tasks from Simulation to Reality](https://arxiv.org/abs/2305.17110). B. Tang, M. A. Lin, I. Akinola, et al. RSS 2023.
+
+Not affiliated with NVIDIA. The robot and part models come from Isaac Lab. BSD-3-Clause.
