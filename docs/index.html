@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robotic assembly by touch</title>
+<meta name="description" content="A reinforcement learning policy that inserts pegs, meshes gears, threads nuts and builds a gearbox by touch, reproducing NVIDIA's FORGE in Isaac Lab on one laptop GPU.">
+<meta property="og:title" content="Robotic assembly by touch">
+<meta property="og:description" content="Reproducing NVIDIA's FORGE in Isaac Lab: force-guided insertion, gear meshing, nut threading and a full gearbox assembly with reinforcement learning.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://svvetal.github.io/forge-assembly-rl/">
+<meta property="og:image" content="https://svvetal.github.io/forge-assembly-rl/media/gearbox.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='5' fill='%23255e8d'/><path d='M4 28V17h8v11zM20 28V17h8v11z' fill='%23dfe6eb'/><path d='M13 3h6v20h-6z' fill='%23f0851f'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600..800&family=IBM+Plex+Mono&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<div class="top" id="top"><div class="wrap">
+  <h1>Teaching a robot arm to assemble parts by touch</h1>
+  <p class="sub">Reinforcement learning policies insert, mesh and thread parts without knowing exactly where the goal is. They feel the contact force and search. Chained together, they build a planetary gearbox from eight parts. I rebuilt NVIDIA’s FORGE method<sup>[<a href="#ref-1" title="FORGE: Force-Guided Exploration for Robust Contact-Rich Manipulation under Uncertainty">1</a>]</sup> in Isaac Lab and trained everything on one laptop GPU. In a team of four, we also took FORGE to <a href="#real">a real Franka arm</a>.</p>
+  <p class="by">Shubham Vetal<span>Robotic Systems Development (MRSD), The Robotics Institute, Carnegie Mellon University</span></p>
+  <div class="links"><a href="#gearbox">Gearbox assembly</a><a href="#real">Real robot</a><a href="project-report.pdf" target="_blank" rel="noopener">Project report</a><a href="#reward">Reward design</a><a href="#problems">Problems solved</a><a href="https://github.com/svvetal/forge-assembly-rl">Code</a><a href="https://arxiv.org/abs/2408.04587v1">FORGE paper</a></div>
+  <figure><video src="media/gearbox.mp4" poster="media/gearbox.jpg" muted loop playsinline controls autoplay aria-label="A robot arm builds a planetary gearbox from eight parts, close-up on the left and whole robot on the right"></video></figure>
+</div></div>
+<div class="wrap">
+  <p class="herocap">One complete gearbox in simulation, at 4 times real speed. The bar shows which part is being placed and whether a trained policy or a scripted motion is in control.</p>
+  <dl class="nums four">
+    <div><dd>10 of 16</dd><dt><b>Whole gearbox.</b> All eight parts placed one after the other.</dt></div>
+    <div><dd>98%</dd><dt><b>Peg insertion.</b> 255 trials with 0.5 mm clearance and up to 5 mm of position error.</dt></div>
+    <div><dd>99%</dd><dt><b>Gear meshing.</b> 129 trials. The gear must fit its peg and the teeth of two neighbours.</dt></div>
+    <div><dd>86%</dd><dt><b>M16 nut threading.</b> 384 trials. The nut must sit on the bolt before the wrist turns, or it misses the thread.</dt></div>
+    <div><dd>89%</dd><dt><b>Real Franka, team project.</b> Peg insertion, 170 trials with less than 3 mm of horizontal error.</dt></div>
+  </dl>
+  <p class="facts text">The first four results are from my simulation, and the three percentages among them follow the paper’s test conditions. The last one is from <a href="#real">a real robot</a>. <b>Built with</b> Isaac Lab, Newton physics, PyTorch and RSL-RL. <b>Trained on</b> an RTX 3050 Ti laptop GPU with 4 GB of memory: about 10 hours for the final peg policy, 5 each for the gear and the nut, and 13 for the three gearbox skills.</p>
+</div>
+</header>
+
+<nav aria-label="Sections"><div class="wrap"><a href="#problem">Problem</a><a href="#method">Method</a><a href="#reward">Reward</a><a href="#problems">Problems and fixes</a><a href="#training">Training</a><a href="#results">Results</a><a href="#nut">Nut threading</a><a href="#gearbox">Gearbox</a><a href="#real">Real robot</a><a href="#learned">What I learned</a><a href="#limits">Limits</a><a href="#references">References</a></div></nav>
+
+<main class="wrap">
+<section id="problem">
+  <h2>The last millimetre is the hard part</h2>
+  <div class="text"><p>An 8 mm peg in an 8.5 mm hole leaves a quarter of a millimetre on each side. A robot that locates the hole with a camera is often wrong by several millimetres, so moving to the estimated position and pushing usually hits the rim. In my tests, scripted pushing inserted 13 to 37% of the pegs.</p>
+  <p>People solve this by touch: press lightly, slide around, feel the edge. FORGE<sup>[<a href="#ref-1" title="FORGE: Force-Guided Exploration for Robust Contact-Rich Manipulation under Uncertainty">1</a>]</sup> trains a policy to do the same. It builds on Factory<sup>[<a href="#ref-2" title="Factory: Fast Contact for Robotic Assembly">2</a>]</sup> and IndustReal<sup>[<a href="#ref-3" title="IndustReal: Transferring Contact-Rich Assembly Tasks from Simulation to Reality">3</a>]</sup>, which made this kind of contact fast enough to simulate and transfer to real robots. FORGE adds two ideas:</p>
+  <ul><li><b>A force limit as an input.</b> The policy is told how hard it may push in each episode and pays a penalty for pushing harder.</li><li><b>A “done” signal.</b> The policy predicts whether it has succeeded, so the robot knows when to stop.</li></ul>
+  <p>My goal was to rebuild the method from the paper as my own Isaac Lab<sup>[<a href="#ref-8" title="Isaac Lab: A GPU-Accelerated Simulation Framework for Multi-Modal Robot Learning">8</a>]</sup> project, understand every part of it and measure it the way the paper does.</p></div>
+</section>
+
+<section id="method">
+  <h2>How the policy feels its way in</h2>
+  <figure><div class="dia"><svg viewBox="0 0 1080 352" role="img" aria-label="Sensor data goes to a recurrent policy, which sends five actions 15 times a second to an impedance controller, which sends joint torques 120 times a second to the simulated robot. During training a critic sees the true state and the reward, and PPO updates the policy."><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs><rect x="0" y="20" width="210" height="116" rx="6" fill="var(--soft)"/><text x="105.0" y="50" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Noisy sensor data</text><text x="105.0" y="74" text-anchor="middle" style="fill:var(--mute)">tip position and velocity,</text><text x="105.0" y="94" text-anchor="middle" style="fill:var(--mute)">contact force, force limit,</text><text x="105.0" y="114" text-anchor="middle" style="fill:var(--mute)">last action: 20 numbers</text><rect x="290" y="20" width="210" height="116" rx="6" fill="var(--sky)"/><text x="395.0" y="50" text-anchor="middle" style="fill:#fff;font-size:17px;font-weight:600">Policy</text><text x="395.0" y="74" text-anchor="middle" style="fill:#fff">2-layer LSTM</text><text x="395.0" y="94" text-anchor="middle" style="fill:#fff">remembers what it</text><text x="395.0" y="114" text-anchor="middle" style="fill:#fff">touched before</text><rect x="580" y="20" width="210" height="116" rx="6" fill="var(--soft)"/><text x="685.0" y="50" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Impedance controller</text><text x="685.0" y="74" text-anchor="middle" style="fill:var(--mute)">target becomes a force,</text><text x="685.0" y="94" text-anchor="middle" style="fill:var(--mute)">then joint torques</text><text x="685.0" y="114" text-anchor="middle" style="fill:var(--mute)">(120 per second)</text><rect x="870" y="20" width="210" height="116" rx="6" fill="var(--soft)"/><text x="975.0" y="50" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Simulated robot</text><text x="975.0" y="74" text-anchor="middle" style="fill:var(--mute)">Franka arm, the parts</text><text x="975.0" y="94" text-anchor="middle" style="fill:var(--mute)">and their contacts</text><text x="975.0" y="114" text-anchor="middle" style="fill:var(--mute)">(Newton physics)</text><path d="M210 78H286" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)" /><path d="M500 78H576" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)" /><path d="M790 78H866" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)" /><text x="538" y="52" text-anchor="middle">x, y, z, yaw,</text><text x="538" y="69" text-anchor="middle">done?</text><text x="538" y="100" text-anchor="middle">15 Hz</text><path d="M930 136V178H105V140" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)"/><text x="395" y="171" text-anchor="middle" style="paint-order:stroke;stroke:var(--bg);stroke-width:8px">what the robot could measure</text><rect x="580" y="232" width="210" height="96" rx="6" fill="var(--soft)"/><text x="685.0" y="262" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Critic and PPO</text><text x="685.0" y="286" text-anchor="middle" style="fill:var(--mute)">true state: 30 numbers</text><text x="685.0" y="306" text-anchor="middle" style="fill:var(--mute)">only used in training</text><path d="M1020 136V280H794" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)" stroke-dasharray="6 5"/><path d="M580 280H395V140" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)" stroke-dasharray="6 5"/><text x="905" y="270" text-anchor="middle">reward, true state</text><text x="487" y="270" text-anchor="middle">policy update</text></svg></div><figcaption>Solid arrows run on the robot. Dashed arrows exist only during training.</figcaption></figure>
+  <div class="two"><div>
+  <h3 style="margin-top:0">What it knows</h3>
+  <p>The policy gets only what a real robot could measure, with noise added. The hole position it sees is off by 2.5 mm (one standard deviation) on each axis. Nobody tells it so. The gap between what it expects and what it feels is the clue.</p>
+  <p>The critic, used only in training, sees the true state. This is an asymmetric actor-critic<sup>[<a href="#ref-5" title="Asymmetric Actor Critic for Image-Based Robot Learning">5</a>]</sup>.</p>
+  </div><div>
+  <h3 style="margin-top:0">What it does</h3>
+  <p>Fifteen times a second it outputs a target position, a wrist angle and its belief that the task is done. The target stays close to the current tip, and a spring-like controller turns the gap into a force:</p>
+  <div class="eq"><math display="block"><mi>F</mi><mo>=</mo><msub><mi>k</mi><mi>p</mi></msub><mo>(</mo><msub><mi>x</mi><mtext>target</mtext></msub><mo>−</mo><mi>x</mi><mo>)</mo><mo>−</mo><mn>2</mn><msqrt><msub><mi>k</mi><mi>p</mi></msub></msqrt><mspace width=".2em"/><mi>v</mi></math></div>
+  </div></div>
+  <h3>Every episode is a different robot</h3>
+  <p class="text">If the stiffness never changed, the policy could memorise how hard each action pushes. So each episode draws new physics, known as domain randomisation<sup>[<a href="#ref-6" title="Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World">6</a>, <a href="#ref-7" title="Sim-to-Real Transfer of Robotic Control with Dynamics Randomization">7</a>]</sup>. The policy sees none of these values except the force limit. It has to find out by pushing and measuring.</p>
+  <div class="scroll"><table class="wide"><thead><tr><th>What changes each episode</th><th>Range</th><th>Why</th></tr></thead><tbody>
+  <tr><td>Controller stiffness</td><td>400 to 800 N/m</td><td>With the step size, the largest push varies from 6.4 to 20 N</td></tr>
+  <tr><td>Largest step per action</td><td>1.6 to 2.5 cm</td><td>Limits how far ahead the target can pull</td></tr>
+  <tr><td>Force lost in the joints</td><td>0 to 5 N per axis</td><td>Real joints have friction, so small commands do nothing</td></tr>
+  <tr><td>Part friction</td><td>0.5 to 1.0 (gear 0.38 to 0.75)</td><td>Changes how the part slides on the rim</td></tr>
+  <tr><td>Force limit</td><td>5 to 10 N</td><td>The one value the policy is told</td></tr>
+  <tr><td>Hole position</td><td>±5 cm sideways, 0 to 10 cm up</td><td>The arm bends differently at each place</td></tr>
+  <tr><td>Part in the gripper</td><td>up to 3 mm off</td><td>Adds to the error of the position estimate</td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="reward">
+  <h2>The reward: eight terms, three jobs</h2>
+  <p class="text">The policy is never shown how to insert a peg. After every step it gets one number, and it learns to make the sum of those numbers large. Five terms pull the part in, two keep the motion gentle and one teaches the policy to know when it is done.</p>
+  <div class="eq"><math display="block"><mi>r</mi><mo>=</mo>
+  <munder><mrow><msub><mi>K</mi><mrow><mn>5</mn><mo>,</mo><mn>4</mn></mrow></msub><mo>(</mo><mi>d</mi><mo>)</mo><mo>+</mo><msub><mi>K</mi><mrow><mn>50</mn><mo>,</mo><mn>2</mn></mrow></msub><mo>(</mo><mi>d</mi><mo>)</mo><mo>+</mo><msub><mi>K</mi><mrow><mn>100</mn><mo>,</mo><mn>0</mn></mrow></msub><mo>(</mo><mi>d</mi><mo>)</mo></mrow><mtext>get closer</mtext></munder><mo>+</mo>
+  <munder><mrow><mn>𝟙</mn><mo>[</mo><mtext>placed</mtext><mo>]</mo><mo>+</mo><mn>𝟙</mn><mo>[</mo><mtext>seated</mtext><mo>]</mo></mrow><mtext>milestones</mtext></munder><mo>−</mo>
+  <munder><mrow><mi>β</mi><mspace width=".15em"/><mi>max</mi><mo>(</mo><mn>0</mn><mo>,</mo><mi>F</mi><mo>−</mo><msub><mi>F</mi><mtext>limit</mtext></msub><mo>)</mo></mrow><mtext>gentle</mtext></munder><mo>−</mo>
+  <munder><mrow><mn>0.1</mn><mo>‖</mo><mi>Δ</mi><mi>a</mi><mo>‖</mo></mrow><mtext>smooth</mtext></munder><mo>−</mo>
+  <munder><mrow><mo>|</mo><mover><mi>s</mi><mo>^</mo></mover><mo>−</mo><mi>s</mi><mo>|</mo></mrow><mtext>honest</mtext></munder></math></div>
+
+  <h3>Getting closer: three scales of distance</h3>
+  <div class="two"><div>
+  <p>The distance <i>d</i> compares four points along the part with the same points on a perfectly seated one, so it also notices tilt. Paying −<i>d</i> directly would make the last millimetre worth almost nothing next to the first forty. A bounded kernel fixes that:</p>
+  <div class="eq"><math display="block"><msub><mi>K</mi><mrow><mi>a</mi><mo>,</mo><mi>b</mi></mrow></msub><mo>(</mo><mi>d</mi><mo>)</mo><mo>=</mo><mfrac><mn>1</mn><mrow><msup><mi>e</mi><mrow><mo>−</mo><mi>a</mi><mi>d</mi></mrow></msup><mo>+</mo><mi>b</mi><mo>+</mo><msup><mi>e</mi><mrow><mi>a</mi><mi>d</mi></mrow></msup></mrow></mfrac></math></div>
+  <p>A larger <i>a</i> reacts only near the goal. The coarse kernel guides the approach and the fine one takes over from about 30 mm.</p>
+  </div><figure>
+  <div class="key"><span style="--c:var(--metal)">Baseline (5, 4)</span><span style="--c:var(--blue)">Coarse (50, 2)</span><span style="--c:var(--red)">Fine (100, 0)</span></div>
+  <div class="chart" id="c-kernel" role="img" aria-label="Three reward kernels against distance. Baseline stays near 0.17, coarse rises from 0.07 at 50 mm to 0.25 at 0, fine rises from almost 0 to 0.5."></div>
+  <figcaption>Reward per step from each kernel.</figcaption></figure></div>
+
+  <h3>Milestones: make entering the hole obvious</h3>
+  <p class="text">Kernels alone barely separate a peg resting on the rim from one that has just dropped in. Two bonuses of 1 per step add a clear jump, one at 2.5 mm deep and one at 24 mm.</p>
+  <div class="scroll"><table class="n"><thead><tr><th>Where the peg is</th><th>Kernels</th><th>Milestones</th><th>Per step</th></tr></thead><tbody>
+  <tr><td>Start, 20 mm to the side</td><td>0.26</td><td>0</td><td>0.26</td></tr>
+  <tr><td>Centred at the entrance</td><td>0.42</td><td>0</td><td>0.42</td></tr>
+  <tr><td>2.5 mm deep</td><td>0.46</td><td>1</td><td>1.46</td></tr>
+  <tr class="us"><td>Fully seated</td><td>0.92</td><td>2</td><td>2.92</td></tr></tbody></table></div>
+  <p class="text" style="margin-top:18px">The reward is paid on every step, so finishing early pays more. No separate term for speed is needed.</p>
+
+  <h3>Gentle: a price on force above the limit</h3>
+  <p class="text">For the peg, β is 0.2. With a 7 N limit, a 6 N touch is free and a 12 N push costs 0.2 × 5 = 1.0 per step, more than the 0.42 for hovering at the entrance. So searching lightly costs nothing and leaning on the rim is worse than waiting. A short hard push can still pay if it seats the peg.</p>
+
+  <h3>Honest: knowing when it is done</h3>
+  <p class="text">The policy’s fifth output is its belief <math><mover><mi>s</mi><mo>^</mo></mover></math> that the part is seated, and it pays for the gap to the truth. The term switches on once a quarter of the robots succeed at the same time. Before that, the policy would only learn to always say no.</p>
+
+  <h3>What I changed, and what I left alone</h3>
+  <div class="scroll"><table class="wide"><thead><tr><th>Decision</th><th>Where it comes from</th><th>Reason</th></tr></thead><tbody>
+  <tr><td><b>Depth counts only over the hole</b></td><td>My change</td><td>The original distance paid the peg for going down beside the socket. <a href="#beside">This was the key fix.</a></td></tr>
+  <tr><td>Kept β at 0.2 for the peg</td><td>Paper</td><td>Peaks of 13.5 N looked high, but the paper reports 12.8 N on its real robot, so I did not tune it away</td></tr>
+  <tr><td>β of 0.05 for the gear</td><td>Paper</td><td>Meshing teeth needs firmer contact</td></tr>
+  <tr><td>Added the baseline kernel and the smoothness cost</td><td>NVIDIA’s code</td><td>Not in the paper’s formula. The baseline is nearly constant for the peg</td></tr>
+  <tr><td>Dropped a second action penalty</td><td>NVIDIA’s code</td><td>Its weight of 0.001 made it negligible</td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="problems">
+  <h2>What went wrong, and how I fixed it</h2>
+  <p class="text">The costly problems gave no error message. Training ran, the reward rose and the robot did the wrong thing. Each fix came from measuring where the parts ended up.</p>
+
+  <div class="bug" id="beside"><h3>The policy found a better deal beside the socket</h3>
+  <div class="ba"><div class="x"><b>0 of 64</b>inserted after the first 200 iterations</div><div><b>214 of 256</b>with the final policy, in a harder environment</div></div>
+  <p class="text">The first run looked healthy: 2.5 hours, no errors, a rising reward. But no peg was in the hole. Most stood right next to the socket, typically 16 mm off centre and 25 mm deep. My reward measured plain distance, and beside the socket the depth is perfect. That spot paid 0.57 per step, while hovering over the hole paid 0.42. To find the hole, the policy would first have had to give up reward. It was stuck in a local optimum.</p>
+  <p class="text"><b>The fix is one rule:</b> if the tip is more than 2.5 mm off centre, any depth below the entrance counts as zero. The same spot now pays 0.37.</p>
+  <p class="text">Before spending more GPU hours, I tested the new reward with four scripted behaviours, 60 robots each. Pushing beside the socket now earned the least and gentle pushing over the hole the most.</p>
+  <div class="scroll"><table class="n"><thead><tr><th>Scripted behaviour</th><th>Inserted</th><th>Mean return</th></tr></thead><tbody><tr><td>Push down beside the socket</td><td>0 of 60</td><td>0.6</td></tr><tr><td>Hover over the hole</td><td>0 of 60</td><td>4.0</td></tr><tr><td>Push hard over the hole</td><td>22 of 60</td><td>5.1</td></tr><tr><td>Push gently over the hole</td><td>8 of 60</td><td>5.7</td></tr></tbody></table></div>
+  </div>
+
+  <div class="bug"><h3>One setting made the gears turn together</h3>
+  <div class="ba"><div class="x"><b>82%</b>gears meshed before</div><div><b>99%</b>after, with the same policy</div></div>
+  <p class="text">After 5 hours of training, 82% of the gears meshed and the curve had gone flat. In 35 of the 39 failures I looked at, the gear rested on top of its neighbour’s teeth, almost half a tooth off. The two neighbour gears had been given a friction of 0.1. When the policy turned the held gear to find the gap, the large gear turned along with it, so the teeth never lined up.</p>
+  <p class="text">With the paper’s friction range on the neighbours, the same network went to 99% without another training step. The policy had been fine. The simulated world was wrong.</p></div>
+
+  <div class="bug"><h3>With a weak controller, it said “done” too early</h3>
+  <div class="ba"><div class="x"><b>32%</b>of “done” signals correct before</div><div><b>66%</b>after training on random controllers</div></div>
+  <p class="text">The first working policy had only ever felt one stiffness. I tested it at the softest end of the paper’s range, and two out of three “done” signals were false. Training on the whole range doubled the accuracy there and raised insertion from 73 to 84%. Across random controllers, 93% of its “done” signals were correct.</p></div>
+
+  <div class="bug"><h3>The physics had to be right before the learning could be</h3>
+  <ul class="text">
+  <li><b>Pegs shot out of the gripper.</b> The simulator worked out the distance between the parts from their triangles, and the sign sometimes flipped for one step. A 0.4 mm gap became a 0.9 mm overlap, and the solver threw the peg out. A precomputed signed distance field for both parts stopped it: 2 to 9 of 16 robots slipped before, none after.</li>
+  <li><b>The hole was closed.</b> One of the two contact modes filled the hole, so even a perfectly centred peg stopped at the entrance. A simple drop test showed it at once.</li>
+  <li><b>The hole was twice as loose as in the paper.</b> The supplied socket had 1 mm of clearance. I narrowed it to 0.5 mm, checked the play by pushing the peg sideways and trained again.</li>
+  <li><b>Gears were 8 times slower than pegs.</b> Searching for contacts between teeth 120 instead of 960 times a second made it about 4.5 times faster, with nearly the same meshing results.</li>
+  </ul></div>
+</section>
+
+<section id="training">
+  <h2>From zero to a working policy, one difficulty at a time</h2>
+  <p class="text">The policy is a two-layer LSTM trained with PPO<sup>[<a href="#ref-4" title="Proximal Policy Optimization Algorithms">4</a>]</sup> through RSL-RL<sup>[<a href="#ref-9" title="RSL-RL: A Learning Library for Robotics Research">9</a>]</sup>. I added difficulty one step at a time and continued from the last policy, so I could tell which stage caused a drop.</p>
+  <figure><div class="key"><span style="--c:var(--red)">First reward</span><span style="--c:var(--blue)">After the reward fix</span></div>
+  <div class="chart" id="c-train" role="img" aria-label="Share of the episode with the peg fully seated, by training iteration. The first reward stays at zero for 200 iterations. After the fix it rises from zero to about 60 percent by iteration 198, stays near 65 percent with random controllers, drops to about 50 percent with the tighter hole and ends near 54 percent."></div>
+  <figcaption>Share of each 10 s episode in which the peg is fully seated, during training. It cannot reach 100% because finding the hole takes time. The shaded areas mark stages: 1 fixed reward, 2 random controller and friction, 3 tighter hole and random positions. The first two iterations of each stage are left out, because episodes have only just begun.</figcaption></figure>
+  <ol class="steps">
+  <li><b>1. Test without learning</b><span>Drop the peg, grip it, insert it with a scripted path. 64 of 64 went in before any training started.</span></li>
+  <li><b>2. Learn the plain task</b><span>First reward: 0 inserted. Fixed reward: 84% (216 of 256) after 200 iterations, with one fixed controller.</span></li>
+  <li><b>3. Randomise the robot</b><span>Random stiffness, step size, lost force and friction. 87% before this training, 92% after it.</span></li>
+  <li><b>4. Tighten the task</b><span>Half the clearance, random positions, part shifted in the grip. The policy dropped from 92 to 80% and recovered to 84% in this harder environment.</span></li>
+  <li><b>5. Transfer to the gear</b><span>Same network, new parts. With no extra training, the peg policy already meshed 81 of 128 gears. I continued from it for 150 iterations.</span></li>
+  <li><b>6. Transfer to the nut</b><span>Started from the gear policy with its wrist output reset, then trained for 200 iterations. It threads 86%. Three attempts to improve it gained nothing.</span></li>
+  <li><b>7. Train the gearbox skills</b><span>Ring, small gear and large gear, each continued from the gear policy for 100 to 150 iterations.</span></li>
+  <li><b>8. Measure like the paper</b><span>Fixed controller, 7.5 N limit, position errors in three equal groups, and each trial ends when the policy says “done”.</span></li>
+  <li><b>9. Chain the skills</b><span>A program runs the policies in a fixed order and builds <a href="#gearbox">the whole gearbox</a>.</span></li>
+  </ol>
+  <div class="scroll"><table class="wide"><thead><tr><th>Setting</th><th>Value</th><th>Setting</th><th>Value</th></tr></thead><tbody>
+  <tr><td>Parallel robots</td><td>256 (128 for the first 50 iterations)</td><td>Policy network</td><td>LSTM 2 × 1024, then 512, 128, 64</td></tr>
+  <tr><td>Steps per iteration</td><td>128 per robot</td><td>Learning rate</td><td>1e-4, adaptive (target KL 0.008)</td></tr>
+  <tr><td>Steps for the final peg policy</td><td>13.9 million, about 10 days of robot time</td><td>Discount, GAE λ</td><td>0.995, 0.95</td></tr>
+  </tbody></table></div>
+</section>
+
+<section id="results">
+  <h2>Results under the paper’s test conditions</h2>
+  <div class="scroll"><table class="n wide"><thead><tr><th>Task</th><th>Success</th><th>Time</th><th>Average force</th><th>Peak force</th><th>“Done” was right</th><th>Success was noticed</th></tr></thead><tbody>
+  <tr class="us"><td>Peg, mine<small>simulation, 255 trials</small></td><td>98%</td><td>2.9 s</td><td>7.2 N</td><td>15.1 N</td><td>99%</td><td>100%</td></tr>
+  <tr><td>Peg, paper<small>real robot, 45 trials</small></td><td>84%</td><td>5.0 s</td><td>5.5 N</td><td>12.8 N</td><td>100%</td><td>100%</td></tr>
+  <tr class="us"><td>Gear, mine<small>simulation, 129 trials</small></td><td>99%</td><td>4.1 s</td><td>8.3 N</td><td>15.9 N</td><td>99%</td><td>100%</td></tr>
+  <tr><td>Gear, paper<small>real robot, 45 trials</small></td><td>98%</td><td>6.3 s</td><td>8.0 N</td><td>15.1 N</td><td>95%</td><td>100%</td></tr>
+  </tbody></table></div>
+  <p class="text" style="margin-top:18px"><b>This does not mean my policy beats the paper’s.</b> The paper’s numbers come from a real robot, which is much harder than simulation. They are here as a reference for what the method should look like. Mine also pushes harder on the peg: 7.2 N on average against 5.5 N.</p>
+
+  <h3>Peg insertion</h3>
+  <figure><video src="media/peg.mp4" poster="media/peg.jpg" muted loop playsinline controls preload=none aria-label="Three peg insertion trials, whole robot on the left and close-up on the right"></video><figcaption>Three trials in the hard training environment, seated after 1.2, 3.2 and 2.7 s. The policy moves to where it thinks the hole is, touches down and slides until the peg drops in. Parts float because their height is random. A fourth trial that failed is <a href="#miss">below</a>.</figcaption></figure>
+  <p class="text">A larger error in the position estimate costs a little time and very little success:</p>
+  <div class="scroll"><table class="n"><thead><tr><th>Position error</th><th>Success</th><th>Time to finish</th></tr></thead><tbody><tr><td>0 to 1 mm</td><td>99%</td><td>2.4 s</td></tr><tr><td>1 to 2.5 mm</td><td>99%</td><td>2.7 s</td></tr><tr><td>2.5 to 5 mm</td><td>96%</td><td>3.5 s</td></tr></tbody></table></div>
+
+  <h3>Gear meshing</h3>
+  <figure><video src="media/gear.mp4" poster="media/gear.jpg" muted loop playsinline controls preload=none aria-label="Four gear meshing trials, whole robot on the left and close-up on the right"></video><figcaption>Four trials, meshed after 3.2, 3.4, 2.6 and 4.0 s. The policy finds the middle peg, lowers the gear until the teeth touch, then turns the wrist until they slip into both neighbours. With 40 teeth, the right turn is never more than 4.5° away.</figcaption></figure>
+
+  <h3 id="circles">Where each skill fails</h3>
+  <p class="text">Each dot is one trial, placed by how far the robot’s estimate of the goal was off. This is a new test, separate from the tables on this page, with 129 simulated trials per skill and 43 in each ring.</p>
+  <figure><div class="scroll"><img class="plot" src="media/success_circles.svg" width="864" height="691" alt="Six circle plots of successes and failures by position error. Success from the inner to the outer ring: peg 100, 100 and 95%; medium gear 98, 100 and 100%; nut 95, 86 and 74%; gearbox ring 98, 100 and 93%; small gear 88, 93 and 84%; large gear 98, 93 and 84%."></div><figcaption>The style follows a figure in the FORGE paper. The lower row shows the three <a href="#gearbox">gearbox skills</a>.</figcaption></figure>
+  <p class="text">The peg and the medium gear hardly notice the error. The nut does: success falls from 95% in the inner ring to 74% in the outer one. The large gear drops too, from 98 to 84%. With 43 trials per ring, differences of a few points mean little.</p>
+
+  <h3>In the harder training environment</h3>
+  <p class="text">Training is harder than the paper’s test on purpose: random controllers, parts shifted in the grip and larger position errors.</p>
+  <div class="bars"><span>Peg, 256 robots</span><i class="" style="width:84%"></i><b>84%</b><span>Gear, 192 robots</span><i class="" style="width:93%"></i><b>93%</b><span>Nut, 128 robots</span><i class="" style="width:77%"></i><b>77%</b></div>
+</section>
+
+<section id="nut">
+  <h2>Nut threading: 86%, and why it stopped there</h2>
+  <p class="text">The third and hardest task: set an M16 nut on a bolt and turn the wrist until the thread catches. It counts as a success once the nut is 2.5 mm below the bolt tip, which it cannot reach without turning. The controller, observations and network are the same as for the peg.</p>
+  <figure><video src="media/nut.mp4" poster="media/nut.jpg" muted loop playsinline controls preload=none aria-label="Four nut threading trials, whole robot on the left and close-up on the right. Three thread and one fails."></video><figcaption>Four trials in the harder training environment, in the order they were recorded. The first, second and fourth nuts thread after 1.5, 1.3 and 1.8 s. The third never does: it sits on the bolt tip while the policy keeps pressing.</figcaption></figure>
+  <div class="scroll"><table class="n wide"><thead><tr><th>M16 nut</th><th>Success</th><th>Time</th><th>Average force</th><th>Peak force</th><th>“Done” was right</th><th>Success was noticed</th></tr></thead><tbody>
+  <tr class="us"><td>Mine<small>simulation, 384 trials</small></td><td>86%</td><td>2.7 s</td><td>10.3 N</td><td>15.9 N</td><td>86%</td><td>100%</td></tr>
+  <tr><td>Paper<small>real robot, 45 trials</small></td><td>44%</td><td>24.5 s</td><td>6.9 N</td><td>13.3 N</td><td>50%</td><td>100%</td></tr>
+  </tbody></table></div>
+  <p class="text" style="margin-top:18px">As with the other tasks, simulation is much easier than a real robot, so these rows are not a like-for-like comparison.</p>
+  <h3>What still goes wrong</h3>
+  <ul class="text">
+  <li><b>It turns too early.</b> In the training environment, 27 of 30 failed nuts sat on the bolt tip and had missed the start of the thread. If the nut landed on the bolt with most of the turn still to come, 80 of 84 threaded. If the wrist had already used up much of its turn, only 18 of 41 did. The policy never turns back to try again.</li>
+  <li><b>It needs a good position estimate.</b> In a <a href="#circles">separate test of 129 trials</a>, 95% threaded with less than 1 mm of error and 74% with 2.5 to 5 mm.</li>
+  <li><b>It always says “done”.</b> The policy reported success in every trial, including the failed ones, so its signal is no use here yet.</li>
+  </ul>
+  <h3>Three fixes that did not work</h3>
+  <p class="text">I kept training with one idea after another. The success rates come from the same test as in the table:</p>
+  <ul class="text">
+  <li><b>A penalty for turning too early.</b> Success fell to 76% (129 trials).</li>
+  <li><b>Harder starts.</b> The wrist started between 30° and 120° instead of 90° and 120°, so from a low angle the policy had to turn back first. I also cut the episodes from 30 to 10 s to get more attempts. It reached 86% over 384 trials, the same as before, and still never turned back.</li>
+  <li><b>A five times higher learning rate.</b> A short test of 25 iterations did not help either.</li>
+  </ul>
+  <p class="text">The harder starts first looked like progress: 88% against 84% in 129 trials each. Another 255 trials each turned it around, 85% against 87%. So I kept the original policy and removed the changes from the project.</p>
+</section>
+
+<section id="gearbox">
+  <h2>Eight parts, one gearbox</h2>
+  <p class="text">The paper ends with a planetary gearbox, and so does this project. The robot places a ring, three small gears, a large gear and three nuts. One failed part spoils the whole assembly.</p>
+  <figure><div class="stages"><img src="media/stage1.jpg" alt="Ring on the base plate, over three bolts"><img src="media/stage2.jpg" alt="Three small gears on their pins inside the ring"><img src="media/stage3.jpg" alt="Large gear in the centre, between the three small gears"><img src="media/stage4.jpg" alt="Finished gearbox with a nut on each bolt"></div><figcaption>After the ring, the small gears, the large gear and the nuts. These are stills from the <a href="#top">video at the top</a>.</figcaption></figure>
+
+  <h3>Four policies take turns</h3>
+  <p class="text">There is one policy per skill: ring, small gear, large gear and nut. No extra network chooses between them, because the order is fixed. A policy controls only the last few centimetres, where touch matters. It measures everything from the current goal, so one policy serves all three small gears and another all three nuts.</p>
+  <figure><div class="dia"><svg viewBox="0 0 1080 234" role="img" aria-label="For each of the eight parts: a scripted motion picks the part up and carries it above its goal, the trained policy for that part inserts it until it predicts success for two seconds, nuts get two more scripted turns, then the gripper releases and the next part starts."><rect x="0" y="10" width="230" height="116" rx="6" fill="var(--soft)"/><text x="115.0" y="40" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Pick up</text><text x="115.0" y="64" text-anchor="middle" style="fill:var(--mute)">scripted: grip the part and</text><text x="115.0" y="84" text-anchor="middle" style="fill:var(--mute)">carry it above its goal</text><rect x="284" y="10" width="230" height="116" rx="6" fill="var(--sky)"/><text x="399.0" y="40" text-anchor="middle" style="fill:#fff;font-size:17px;font-weight:600">Insert</text><text x="399.0" y="64" text-anchor="middle" style="fill:#fff">trained policy, ends when it</text><text x="399.0" y="84" text-anchor="middle" style="fill:#fff">is over 90% sure of success</text><text x="399.0" y="104" text-anchor="middle" style="fill:#fff">for 2 seconds</text><rect x="568" y="10" width="230" height="116" rx="6" fill="var(--soft)"/><text x="683.0" y="40" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Turn again</text><text x="683.0" y="64" text-anchor="middle" style="fill:var(--mute)">scripted, only for nuts:</text><text x="683.0" y="84" text-anchor="middle" style="fill:var(--mute)">grip and turn, twice</text><rect x="850" y="10" width="230" height="116" rx="6" fill="var(--soft)"/><text x="965.0" y="40" text-anchor="middle" style="fill:var(--ink);font-size:17px;font-weight:600">Release</text><text x="965.0" y="64" text-anchor="middle" style="fill:var(--mute)">scripted: open the fingers</text><text x="965.0" y="84" text-anchor="middle" style="fill:var(--mute)">and move up</text><path d="M230 68H280" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)"/><path d="M514 68H564" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)"/><path d="M798 68H846" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)"/><path d="M965 126V186H115V130" fill="none" stroke="var(--mute)" stroke-width="2" marker-end="url(#ah)"/><text x="540" y="212" text-anchor="middle">next part: load its policy and clear the memory of the last one</text></svg></div><figcaption>One round per part. The policy decides for itself when it is done.</figcaption></figure>
+
+  <h3>How often it works</h3>
+  <div class="scroll"><table class="n"><thead><tr><th>Part</th><th>Skill alone</th><th>In the full assembly</th></tr></thead><tbody>
+  <tr><td>Ring</td><td>95%</td><td>16 of 16</td></tr>
+  <tr><td>Three small gears</td><td>91%</td><td>16, 16 and 15 of 16</td></tr>
+  <tr><td>Large gear</td><td>94%</td><td>15 of 16</td></tr>
+  <tr><td>Three nuts</td><td>86%</td><td>15, 14 and 14 of 16</td></tr>
+  <tr class="us"><td>Complete gearbox</td><td></td><td>10 of 16</td></tr></tbody></table></div>
+  <p class="text" style="margin-top:18px">Each skill alone was tested in 129 trials, the nut in 384. The <a href="#circles">circle plots</a> come from a later test, so their numbers differ by a few points. Sixteen assemblies are few, so the true rate could be anywhere from about 39 to 82%. The paper reports 3 of 5 on a real robot, which is not directly comparable with a simulation. The video comes from a separate recording with three robots and shows the one that finished. Each of the other two had one nut that did not hold.</p>
+
+  <h3>Two changes that made it work</h3>
+  <div class="ba"><div class="x"><b>2 of 16</b>complete without extra nut turns</div><div><b>10 of 16</b>with two extra turns per nut</div></div>
+  <ul class="text">
+  <li><b>Turn the nuts again.</b> The wrist manages only about half a turn at once, and many nuts had not caught the thread by then. So a scripted motion grips each nut again and turns it, twice. This is my addition and is not in the paper. The two runs used different random starts.</li>
+  <li><b>Do not trust the first “done”.</b> The ring policy reported success too early, and only 71% of the rings were in place when it stopped. When it had to be sure for 2 seconds in a row, 95% were. The assembly program uses this rule for every part.</li>
+  </ul>
+  <p class="text">Isaac Lab has no ring or base plate, so the project draws its own. The ring has 80 inner teeth to match the 40 teeth of the large gear and the 20 of each small one.</p>
+</section>
+
+<section id="real">
+  <h2>FORGE on a real Franka</h2>
+  <p class="text">In a course project at Carnegie Mellon, four of us took FORGE to a real Franka Panda. The robot puts an 8 mm peg into a 9 mm hole by touch, without a camera. We ran two policies 360 times each, and the estimate of the hole was wrong by up to 15 mm.</p>
+  <figure><video src="media/real_full.mp4" poster="media/real.jpg" muted loop playsinline controls preload=none aria-label="Project video: the task, the friction measurement, real insertions on the Franka, results and a failure"></video><figcaption>The full project video, 2 minutes without sound. The insertions on the real robot start at 1:16. The plots beside the first one show the path of the fingertip and the contact force.</figcaption></figure>
+
+  <h3>Friction was the gap between simulation and robot</h3>
+  <p class="text">The simulated arm has no joint friction. The real hand sticks, slides and lags up to 12 mm behind its target. The arm also has no force sensor. It estimates the force from its joint torques, so friction looks like contact even when nothing is touched. FORGE imitates friction by ignoring commanded forces below a limit of up to 5 N. On our arm, that matched the real motion worse than no friction model at all.</p>
+  <ul class="text">
+  <li><b>Measure it.</b> The robot followed a random path in free air for 3 minutes. The team fitted a small model of the lag and the false force to that data.</li>
+  <li><b>Train with it.</b> With full friction from the start, the policies learned to hover and never touch the part. So friction was added slowly, between epochs 50 and 150 of 300.</li>
+  </ul>
+
+  <h3>Results on the robot</h3>
+  <div class="ba"><div class="x"><b>62%</b>plain FORGE</div><div><b>89%</b>trained with the measured friction</div></div>
+  <p class="text">This is the success with less than 3 mm of horizontal error. The chart shows all trials, sorted by the total error of the estimate:</p>
+  <figure><div class="dia"><svg viewBox="0 0 1080 316" role="img" aria-label="Success on the real robot by error of the hole estimate. Policy trained with measured friction: 85, 85, 87, 77, 50 and 27%. Plain FORGE: 55, 67, 63, 53, 38 and 27%."><path d="M0 250H1080" stroke="var(--line)" stroke-width="2"/><path d="M20 250V75.5q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="50" y="63.5" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">85%</text><path d="M82 250V138.5q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="112" y="126.5" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">55%</text><text x="81" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">0 to 1 mm</text><path d="M195 250V75.5q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="225" y="63.5" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">85%</text><path d="M257 250V113.3q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="287" y="101.3" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">67%</text><text x="256" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">1 to 2.5 mm</text><path d="M370 250V71.3q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="400" y="59.3" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">87%</text><path d="M432 250V121.7q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="462" y="109.7" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">63%</text><text x="431" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">2.5 to 5 mm</text><path d="M545 250V92.3q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="575" y="80.3" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">77%</text><path d="M607 250V142.7q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="637" y="130.7" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">53%</text><text x="606" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">5 to 7.5 mm</text><path d="M720 250V149.0q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="750" y="137.0" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">50%</text><path d="M782 250V174.2q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="812" y="162.2" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">38%</text><text x="781" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">7.5 to 10 mm</text><path d="M895 250V197.3q0-4 4-4h52q4 0 4 4V250z" fill="var(--blue)"/><text x="925" y="185.3" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">27%</text><path d="M957 250V197.3q0-4 4-4h52q4 0 4 4V250z" fill="var(--metal)"/><text x="987" y="185.3" text-anchor="middle" style="fill:var(--ink);font-size:16px;font-weight:600">27%</text><text x="956" y="274" text-anchor="middle" style="fill:var(--mute);font-size:15px">10 to 15 mm</text><rect x="20" y="296" width="14" height="14" rx="3" fill="var(--blue)"/><text x="42" y="308" style="fill:var(--ink);font-size:15px">Trained with the measured friction</text><rect x="320" y="296" width="14" height="14" rx="3" fill="var(--metal)"/><text x="342" y="308" style="fill:var(--ink);font-size:15px">Plain FORGE</text></svg></div><figcaption>Success on the real robot, 60 trials per bar. Both policies got the same errors. In the last two groups, the difference is within the noise.</figcaption></figure>
+  <figure><video src="media/real_miss.mp4" poster="media/real_miss.jpg" muted loop playsinline controls preload=none aria-label="A failed trial on the real robot. The peg slides over the block and never finds the hole."></video><figcaption>A failure with the estimate 9.3 mm off. The peg searches the top of the block until the 10 s are over.</figcaption></figure>
+  <ul class="text">
+  <li><b>Still below simulation.</b> Under 3 mm of horizontal error, the better policy reaches 97% in simulation and 89% on the robot.</li>
+  <li><b>An easier hole than the paper’s.</b> The paper used 8.5 mm for the same peg, so our success rates are not directly comparable.</li>
+  <li><b>One policy of each kind.</b> Only one trained policy per method ran on the robot. The plain one was the weakest of its three training runs in simulation, but by much less than the gap on the robot.</li>
+  </ul>
+
+  <p class="text"><a class="btn" href="project-report.pdf" target="_blank" rel="noopener">Project report</a></p>
+
+  <h3>My part</h3>
+  <p class="text">This was a course project by a team of four. With one teammate, I set up the simulation and reproduced FORGE’s training in it. The other half of the team built the robot software and the friction model, and ran the robot tests.</p>
+  <p class="text"><b>It is separate from the rest of this page.</b> The team trained in NVIDIA’s own FORGE environment. The policies in the other sections come from my own rebuild, and they have not run on a real robot.</p>
+</section>
+
+<section id="learned">
+  <h2>What I learned</h2>
+  <ol class="text">
+  <li><b>A rising reward proves nothing.</b> My worst policy had a smooth learning curve. I now measure the outcome itself, such as where the peg is, before I trust a run.</li>
+  <li><b>Attack your own reward first.</b> Scripting the lazy behaviours and comparing their returns takes minutes. Finding a loophole through training took hours.</li>
+  <li><b>Look at the failures one by one.</b> The gear problem was invisible in the averages and obvious in the final positions.</li>
+  <li><b>Check the simulator before the algorithm.</b> Contact settings, clearance and friction decided more than any PPO setting. The one PPO change I tried, a higher learning rate, did not help.</li>
+  <li><b>Small failure rates multiply.</b> Every part of the gearbox was placed in at least 14 of 16 trials, yet only 10 gearboxes were complete.</li>
+  <li><b>Test with enough trials.</b> With 129 trials, a retrained nut policy looked 4 points better. With 384, the gain was gone.</li>
+  <li><b>Add one difficulty at a time.</b> When success fell from 92 to 80%, I tested the changes separately: 82% with only the tighter hole, 86% with only the random positions and sensor noise.</li>
+  </ol>
+</section>
+
+<section id="limits">
+  <h2>Where it still falls short</h2>
+  <figure id="miss"><video src="media/miss.mp4" poster="media/miss.jpg" muted loop playsinline controls preload=none aria-label="A failed trial: the peg presses on the rim and does not find the hole"></video><figcaption>The fourth peg trial, not cut. The peg does not get in within its 9.5 s. Most misses start with a large position error: in an earlier test, success fell from 98% below 4 mm of error to 27% above 6 mm.</figcaption></figure>
+  <ul class="text">
+  <li><b>My own policies are simulation only.</b> The <a href="#real">real-robot tests</a> used policies from the team project. Simulated contacts are slightly soft, and my simulation still uses FORGE’s simple friction model.</li>
+  <li><b>It hardly listens to the force limit.</b> Raising the limit from 5 to 10 N changes the average force only from 6.7 to 7.6 N. Following the limit is central to FORGE, so this is the main gap in my reproduction.</li>
+  <li><b>One training seed.</b> I cannot yet say how much of the result is luck.</li>
+  <li><b>Nut threading is the weakest task.</b> About one in seven nuts fails, and the policy reports success anyway.</li>
+  <li><b>The assembly gets some help.</b> Pick-up is scripted and knows where each part lies to within 1 mm. The goal position is wrong by up to 2.5 mm.</li>
+  <li><b>Only the peg started from zero.</b> The gear continues from the peg policy, and the nut and gearbox skills from the gear policy, while the paper trains each task from scratch.</li>
+  </ul>
+  <h3>What comes next</h3>
+  <ol class="text">
+  <li>Add the team’s friction model to my own simulation, then run my peg policy on the real Franka.</li>
+  <li>Teach the nut policy a second try, for example by starting some episodes just before the thread catches.</li>
+  <li>Make the policy follow the force limit, starting with a stronger penalty.</li>
+  <li>Repeat the training with more seeds.</li>
+  <li>Run many more assemblies, to know the true success rate.</li>
+  </ol>
+</section>
+
+<section id="references">
+  <h2>References</h2>
+  <ol class="refs"><li id="ref-1"><a href="https://arxiv.org/abs/2408.04587v1">FORGE: Force-Guided Exploration for Robust Contact-Rich Manipulation under Uncertainty</a>. <span>M. Noseworthy, B. Tang, B. Wen, et al. arXiv 2024. Table and parameter numbers on this page come from version 1.</span></li><li id="ref-2"><a href="https://arxiv.org/abs/2205.03532">Factory: Fast Contact for Robotic Assembly</a>. <span>Y. Narang, K. Storey, I. Akinola, et al. RSS 2022.</span></li><li id="ref-3"><a href="https://arxiv.org/abs/2305.17110">IndustReal: Transferring Contact-Rich Assembly Tasks from Simulation to Reality</a>. <span>B. Tang, M. A. Lin, I. Akinola, et al. RSS 2023.</span></li><li id="ref-4"><a href="https://arxiv.org/abs/1707.06347">Proximal Policy Optimization Algorithms</a>. <span>J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov. arXiv 2017.</span></li><li id="ref-5"><a href="https://arxiv.org/abs/1710.06542">Asymmetric Actor Critic for Image-Based Robot Learning</a>. <span>L. Pinto, M. Andrychowicz, P. Welinder, W. Zaremba, P. Abbeel. arXiv 2017.</span></li><li id="ref-6"><a href="https://arxiv.org/abs/1703.06907">Domain Randomization for Transferring Deep Neural Networks from Simulation to the Real World</a>. <span>J. Tobin, R. Fong, A. Ray, et al. IROS 2017.</span></li><li id="ref-7"><a href="https://arxiv.org/abs/1710.06537">Sim-to-Real Transfer of Robotic Control with Dynamics Randomization</a>. <span>X. B. Peng, M. Andrychowicz, W. Zaremba, P. Abbeel. arXiv 2017.</span></li><li id="ref-8"><a href="https://arxiv.org/abs/2511.04831">Isaac Lab: A GPU-Accelerated Simulation Framework for Multi-Modal Robot Learning</a>. <span>NVIDIA, M. Mittal, P. Roth, et al. arXiv 2025.</span></li><li id="ref-9"><a href="https://arxiv.org/abs/2509.10771">RSL-RL: A Learning Library for Robotics Research</a>. <span>C. Schwarke, M. Mittal, N. Rudin, et al. arXiv 2025.</span></li></ol>
+</section>
+</main>
+<footer><div class="wrap">Shubham Vetal · <a href="https://github.com/svvetal/forge-assembly-rl">github.com/svvetal/forge-assembly-rl</a><br>An independent reproduction, not affiliated with NVIDIA. Robot and part models come from Isaac Lab, except the gearbox ring, base plate and large gear. All results are from simulation, except those in the real-robot section. Videos play in real time, except the gearbox at 4 times speed.</div></footer>
+<script src="data.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

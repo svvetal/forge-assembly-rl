@@ -2,7 +2,9 @@
 
 **A robot arm fits a peg, meshes a gear, threads a nut and builds a whole planetary gearbox without knowing exactly where
 the parts go.** It feels the contact force and searches. This is an independent reimplementation of NVIDIA's FORGE [[1]](#references) in
-Isaac Lab, trained on one laptop GPU. There are no cameras, and everything is in simulation.
+Isaac Lab, trained on one laptop GPU. There are no cameras, and everything in this repository is in simulation.
+
+[Project page with videos](https://svvetal.github.io/forge-assembly-rl/) · [Real-robot report (PDF)](docs/project-report.pdf) · [References](#references)
 
 ![Three trained policies: peg insertion, gear meshing and nut threading](docs/skills.gif)
 
@@ -91,7 +93,9 @@ an earlier run completed 2 of 16 gearboxes, because the wrist turns only about h
 - **It hardly reacts to the force limit.** Raising the limit from 5 to 10 N changes the mean force only from 6.7 to 7.6 N.
 - **The gearbox test is small.** With 16 trials, the true rate can be anywhere from about 39% to 82%. The robot also knows
   where to pick up each part.
-- **One training seed** per task, and nothing here has run on a real robot.
+- **One training seed** per task, and these policies have not run on a real robot. In a separate course project, I was part of a
+  team of four that ran FORGE peg insertion on a real Franka, with policies trained in NVIDIA's own environment. See the
+  [report](docs/project-report.pdf).
 
 ## Run it
 
