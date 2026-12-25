@@ -61,6 +61,7 @@ def grasp_geometry(
     left: torch.Tensor,
     right: torch.Tensor,
     tip_offset: float = 0.040,
+    tip_side: float = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Calculate the grasp center, pad gap and nominal peg pose.
 
@@ -69,6 +70,7 @@ def grasp_geometry(
         left: Left finger world pose, shape (N, 7).
         right: Right finger world pose, shape (N, 7).
         tip_offset: Distance from the pad center down to the tip of the held part [m].
+        tip_side: Distance to the tip along the closing direction of the fingers [m].
 
     Returns:
         Grasp center in world coordinates, shape (N, 3).
@@ -102,7 +104,7 @@ def grasp_geometry(
     )
 
     # The tip of the held part lies along the hand's local positive Z-axis.
-    offset = center.new_tensor((0.0, 0.0, tip_offset)).expand_as(center)
+    offset = center.new_tensor((0.0, tip_side, tip_offset)).expand_as(center)
 
     # Reverse the peg's longitudinal axis relative to the hand.
     flip = center.new_tensor((1.0, 0.0, 0.0, 0.0)).expand_as(hand[:, 3:7])

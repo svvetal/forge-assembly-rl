@@ -1,20 +1,29 @@
 # Robotic assembly by touch
 
-**A robot arm fits a peg, meshes a gear and threads a nut without knowing exactly where the parts are.**
-It feels the contact force and searches. This is an independent reimplementation of NVIDIA's FORGE [[1]](#references) in
+**A robot arm fits a peg, meshes a gear, threads a nut and builds a whole planetary gearbox without knowing exactly where
+the parts go.** It feels the contact force and searches. This is an independent reimplementation of NVIDIA's FORGE [[1]](#references) in
 Isaac Lab, trained on one laptop GPU. There are no cameras, and everything is in simulation.
 
 ![Three trained policies: peg insertion, gear meshing and nut threading](docs/skills.gif)
 
 *The first recorded trial of each task, in real time. Orange is the part in the gripper.*
 
+![The robot assembles the planetary gearbox](docs/assembly.gif)
+
+*The whole gearbox: a ring, four gears and three nuts, 20 times faster than real time.*
+
 | Task | Success | Trials | Mean time | "Done" signal correct |
 |---|---|---|---|---|
 | **Peg insertion**, 8 mm peg, 0.5 mm clearance | **98%** | 255 | 2.9 s | 99% |
 | **Gear meshing**, between two other gears | **99%** | 129 | 4.1 s | 99% |
 | **M16 nut threading**, still being improved | **86%** | 384 | 2.7 s | 86% |
+| **Gearbox: outer ring** over three bolts, "done" for 2 s | **95%** | 129 | 6.2 s | 96% |
+| **Gearbox: small gear** on its pin, teeth in the ring | **91%** | 129 | 3.7 s | 91% |
+| **Gearbox: large gear** between three small gears | **94%** | 129 | 5.4 s | 95% |
+| **Whole gearbox**, eight parts in a row | **10 of 16** | 16 | 4.8 min | |
 
-Measured under the paper's test conditions: a fixed controller, a 7.5 N force limit and up to 5 mm of position error. The
+Single tasks are measured under the paper's test conditions: a fixed controller, a 7.5 N force limit and up to 5 mm of
+position error. The whole gearbox uses the same controller and up to 2.5 mm of error. The
 paper reports results from a real robot, which is much harder, so these numbers are not a comparison with it.
 
 ## The problem
@@ -39,6 +48,21 @@ search by touch instead, and adds two ideas:
 The reward for closing the distance *d* to the goal is `1 / (exp(-a d) + b + exp(a d))` at three scales. Two bonuses mark
 entering the hole and full insertion. Force above the limit, jerky actions and wrong success predictions cost reward.
 
+## The whole gearbox
+
+`scripts/assemble.py` chains the skills, as in the paper. For each part, a scripted motion picks it up and carries it above its
+goal. Then the policy of that part takes over until it predicts success with more than 90% for 2 seconds.
+
+| Part | Placed, 16 trials |
+|---|---|
+| Ring | 16 |
+| Small gears | 16, 16, 15 |
+| Large gear | 15 |
+| Nuts | 15, 14, 14 |
+
+After the policy, the robot grips each nut again and turns it twice more. This scripted step is not in the paper. Without it,
+an earlier run completed 2 of 16 gearboxes, because the wrist turns only about half a turn at once.
+
 ## What went wrong, and how I fixed it
 
 - **The policy parked the peg beside the socket.** The first run inserted 0 of 64 pegs while the reward kept rising, because
@@ -48,11 +72,16 @@ entering the hole and full insertion. Force above the limit, jerky actions and w
 - **It said "done" too early with a soft controller.** Training on random controllers raised the share of correct signals
   there from 32% to 66%.
 
+- **The ring was "done" before it was down.** Waiting for 2 seconds of sure predictions raised its success from 71% to 95%
+  without new training.
+
 ## Where it still falls short
 
 - **Nut threading is not finished.** Failed nuts are mostly turned before the thread catches, the policy never turns back, and it still
   reports success. A penalty for turning early and harder starting angles did not fix this.
 - **It hardly reacts to the force limit.** Raising the limit from 5 to 10 N changes the mean force only from 6.7 to 7.6 N.
+- **The gearbox test is small.** With 16 trials, the true rate can be anywhere from about 39% to 82%. The robot also knows
+  where to pick up each part.
 - **One training seed** per task, and nothing here has run on a real robot.
 
 ## Run it
@@ -72,9 +101,13 @@ uv run python scripts/train.py --task Forge-Gear-Meshing-Franka --num_envs 256 -
 
 # the paper's test: success, time, forces, precision and recall
 uv run python scripts/benchmark.py --task Forge-Peg-Insertion-Franka --viz none
+
+# assemble the whole gearbox with the newest policy of each skill
+uv run python scripts/assemble.py --num_envs 4 --viz none
 ```
 
-Tasks: `Forge-Peg-Insertion-Franka`, `Forge-Gear-Meshing-Franka`, `Forge-Nut-Threading-Franka`. Training 256 robots needs about
+Tasks: `Forge-Peg-Insertion-Franka`, `Forge-Gear-Meshing-Franka`, `Forge-Nut-Threading-Franka`, `Forge-Gearbox-Ring-Franka`,
+`Forge-Gearbox-Small-Gear-Franka`, `Forge-Gearbox-Center-Gear-Franka`. Training 256 robots needs about
 3.1 GB of GPU memory. The trained policies are not in this repository because each file is about 320 MB.
 
 | Path | What it holds |
@@ -83,7 +116,8 @@ Tasks: `Forge-Peg-Insertion-Franka`, `Forge-Gear-Meshing-Franka`, `Forge-Nut-Thr
 | `src/forge/tasks/peg_insertion/` | observations, rewards and resets, and the peg environment |
 | `src/forge/tasks/gear_meshing/` | the gear environment, which inherits from the peg task |
 | `src/forge/tasks/nut_threading/` | the nut environment, which inherits from the peg task |
-| `scripts/` | training, evaluation, the paper's test and scene checks |
+| `src/forge/tasks/gearbox/` | the gearbox parts, their three tasks and the whole assembly |
+| `scripts/` | training, assembly, evaluation, the paper's test and scene checks |
 
 ## References
 

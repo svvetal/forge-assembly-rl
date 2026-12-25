@@ -28,6 +28,26 @@ def test_task_registrations():
             "env_cfg_entry_point": "forge.tasks.nut_threading.config.franka.env_cfg:NutThreadingEnvCfg",
             "default_agent": "rsl_rl",
         },
+        "Forge-Gearbox-Assembly-Franka": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "forge.tasks.gearbox.config.franka.assembly_env_cfg:AssemblyEnvCfg",
+            "default_agent": "rsl_rl",
+        },
+        "Forge-Gearbox-Ring-Franka": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "forge.tasks.gearbox.config.franka.ring_env_cfg:RingEnvCfg",
+            "default_agent": "rsl_rl",
+        },
+        "Forge-Gearbox-Small-Gear-Franka": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "forge.tasks.gearbox.config.franka.small_gear_env_cfg:SmallGearEnvCfg",
+            "default_agent": "rsl_rl",
+        },
+        "Forge-Gearbox-Center-Gear-Franka": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "forge.tasks.gearbox.config.franka.center_gear_env_cfg:CenterGearEnvCfg",
+            "default_agent": "rsl_rl",
+        },
     }
 
     for task_id, expected_values in expected.items():

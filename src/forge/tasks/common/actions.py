@@ -68,6 +68,7 @@ class ForgeAction(ActionTerm):
             pose[:, self.left_id],
             pose[:, self.right_id],
             self.cfg.tip_offset,
+            self.cfg.tip_side,
         )[2]
 
     def held_tip_position(self) -> torch.Tensor:
@@ -185,6 +186,10 @@ class ForgeActionCfg(ActionTermCfg):
 
     tip_offset: float = 0.040
     """Distance from the finger-pad center down to the tip of the held part [m]."""
+
+    tip_side: float = 0.0
+    """Distance to the tip along the closing direction of the fingers, for parts that
+    are not gripped at their center [m]."""
 
     held_tip: tuple[float, float, float] = (0.0, 0.0, 0.0)
     """Tip of the held part in the frame of its USD file [m]."""

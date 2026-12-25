@@ -14,6 +14,7 @@ parser.add_argument("--force-limit", type=float, default=7.5, help="Force limit 
 parser.add_argument("--stiffness", type=float, default=565.0, help="Controller stiffness [N/m].")
 parser.add_argument("--stop", type=float, default=0.9, help="Prediction that ends a trial.")
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--hold", type=float, default=0.0, help="Seconds the prediction must stay above --stop.")
 add_launcher_args(parser)
 args = parser.parse_args()
 
@@ -128,6 +129,7 @@ def main():
         running = torch.ones(n, dtype=torch.bool, device=device)
         success = torch.zeros_like(running)
         steps = torch.zeros(n, device=device)
+        sure = torch.zeros(n, device=device)
         contact_steps = torch.zeros(n, device=device)
         force_sum = torch.zeros(n, device=device)
         peak = torch.zeros(n, device=device)
@@ -149,7 +151,8 @@ def main():
             success = torch.where(running, inserted, success)
 
             prediction = 0.5 * (action.processed_actions[:, 4] + 1.0)
-            running = running & (prediction < args.stop)
+            sure = torch.where(prediction < args.stop, torch.zeros_like(sure), sure + sim.step_dt)
+            running = running & ((prediction < args.stop) | (sure < args.hold))
 
         stopped = ~running
         right_stop = stopped & success
