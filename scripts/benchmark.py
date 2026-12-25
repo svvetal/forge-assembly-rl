@@ -15,6 +15,7 @@ parser.add_argument("--stiffness", type=float, default=565.0, help="Controller s
 parser.add_argument("--stop", type=float, default=0.9, help="Prediction that ends a trial.")
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--hold", type=float, default=0.0, help="Seconds the prediction must stay above --stop.")
+parser.add_argument("--save", default=None, help="CSV file for the error and result of every trial.")
 add_launcher_args(parser)
 args = parser.parse_args()
 
@@ -122,6 +123,8 @@ def main():
 
         env.reset()
         level = set_estimate_error(sim)
+        term = sim.action_manager.get_term("forge")
+        error = 1000 * (term.estimate_w - term.entrance_w)
         obs = env.get_observations()
 
         n, device = sim.num_envs, sim.device
@@ -169,6 +172,12 @@ def main():
         for index, name in enumerate(LEVELS):
             report(name, *(value[level == index] for value in values))
         report("all", *values)
+
+        if args.save:
+            with open(args.save, "w") as file:
+                file.write("level,error_x_mm,error_y_mm,error_z_mm,success\n")
+                for i, e, ok in zip(level.tolist(), error.tolist(), success.tolist()):
+                    file.write(f"{list(LEVELS)[i]},{e[0]:.3f},{e[1]:.3f},{e[2]:.3f},{int(ok)}\n")
 
         env.close()
 

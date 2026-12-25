@@ -26,6 +26,15 @@ Single tasks are measured under the paper's test conditions: a fixed controller,
 position error. The whole gearbox uses the same controller and up to 2.5 mm of error. The
 paper reports results from a real robot, which is much harder, so these numbers are not a comparison with it.
 
+## Success by position error
+
+![Success and failure of every trial over the position error](docs/circles.png)
+
+Like figure 4 of the paper: 129 trials per task, a third in each ring. The peg and the medium gear hardly
+notice the error. The nut does: 95% with up to 1 mm of error, 74% with 2.5 to 5 mm. Success here means that the
+part is still in place when the policy says it is done. The data is in `docs/trials`, and
+`scripts/plot_circles.py` draws the plot.
+
 ## The problem
 
 A robot that locates a hole with a camera is often wrong by a few millimetres, and an 8 mm peg in an 8.5 mm hole leaves only

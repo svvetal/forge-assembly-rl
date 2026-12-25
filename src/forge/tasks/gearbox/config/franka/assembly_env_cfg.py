@@ -20,7 +20,7 @@ from isaaclab.sim.schemas import RigidBodyBaseCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import GaussianNoiseCfg
 
-from forge.tasks.common.colors import spawn_held
+from forge.tasks.common.colors import painted
 from forge.tasks.gear_meshing.config.franka.env_cfg import GearRewardsCfg
 from forge.tasks.gearbox.mdp import (
     AssemblyActionCfg,
@@ -41,6 +41,7 @@ from forge.tasks.peg_insertion.config.franka.env_cfg import ObservationsCfg
 from .center_gear_env_cfg import CenterGearActionsCfg
 from .center_gear_env_cfg import GEAR_MASS as CENTER_GEAR_MASS
 from .parts import (
+    BASE_USD,
     BOLT_TIP,
     BOLT_TIPS,
     CENTER_GEAR_USD,
@@ -52,6 +53,7 @@ from .parts import (
     GearboxEnvCfg,
     GearboxSceneCfg,
     bolt,
+    fixed_part,
     free_part,
     random_friction,
 )
@@ -68,6 +70,28 @@ RING_SUPPLY = (0.55, -0.24)
 SMALL_GEAR_SUPPLY = ((0.41, 0.15), (0.50, 0.15), (0.59, 0.15))
 CENTER_GEAR_SUPPLY = (0.41, 0.24)
 NUT_SUPPLY = ((0.50, 0.24), (0.57, 0.24), (0.64, 0.24))
+
+# One color for each part, to tell them apart in videos (sRGB).
+COLORS = {
+    "base": "#2B3140",
+    "bolt": "#353D50",
+    "ring": "#1FA89A",
+    "small_gear_1": "#F6B93B",
+    "small_gear_2": "#F2784B",
+    "small_gear_3": "#E0567F",
+    "center_gear": "#3B7DDD",
+    "nut_1": "#8E63CE",
+    "nut_2": "#6BBF4B",
+    "nut_3": "#D64541",
+}
+
+
+def _paint(name: str):
+    """Spawn function for one part. USD files store linear colors."""
+
+    value = COLORS[name].lstrip("#")
+    return painted(tuple((int(value[i : i + 2], 16) / 255) ** 2.2 for i in (0, 2, 4)))
+
 
 PARTS = (
     PartCfg(
@@ -128,10 +152,10 @@ PARTS = (
 )
 
 
-def _loose(name: str, usd_path: str, mass: float, collision=None) -> RigidObjectCfg:
+def _loose(name: str, color: str, usd_path: str, mass: float, collision=None) -> RigidObjectCfg:
     """A part that starts beside the base plate."""
 
-    part = free_part(name, usd_path, mass, color=spawn_held)
+    part = free_part(name, usd_path, mass, color=_paint(color))
     if collision is not None:
         part.spawn.collision_props = collision
     return part
@@ -139,7 +163,15 @@ def _loose(name: str, usd_path: str, mass: float, collision=None) -> RigidObject
 
 def _nut(index: int) -> RigidObjectCfg:
     nut = NutThreadingSceneCfg().held_asset
-    return _loose(f"Nut{index}", nut.spawn.usd_path, nut.spawn.mass_props.mass, THREAD_COLLISION_CFG)
+    return _loose(
+        f"Nut{index}", f"nut_{index}", nut.spawn.usd_path, nut.spawn.mass_props.mass, THREAD_COLLISION_CFG
+    )
+
+
+def _bolt(index: int) -> RigidObjectCfg:
+    part = bolt(index)
+    part.spawn.func = _paint("bolt")
+    return part
 
 
 def _stand(name: str, shape) -> RigidObjectCfg:
@@ -176,15 +208,16 @@ class AssemblySceneCfg(GearboxSceneCfg):
     held_asset: RigidObjectCfg | None = None
     peg_contact: ContactSensorCfg | None = None
 
-    bolt_1 = bolt(1)
-    bolt_2 = bolt(2)
-    bolt_3 = bolt(3)
+    fixed_asset = fixed_part("FixedAsset", BASE_USD, color=_paint("base"))
+    bolt_1 = _bolt(1)
+    bolt_2 = _bolt(2)
+    bolt_3 = _bolt(3)
 
-    ring = _loose("Ring", RING_USD, RING_MASS, FINE_COLLISION_CFG)
-    small_gear_1 = _loose("SmallGear1", SMALL_GEAR_USD, SMALL_GEAR_MASS)
-    small_gear_2 = _loose("SmallGear2", SMALL_GEAR_USD, SMALL_GEAR_MASS)
-    small_gear_3 = _loose("SmallGear3", SMALL_GEAR_USD, SMALL_GEAR_MASS)
-    center_gear = _loose("CenterGear", CENTER_GEAR_USD, CENTER_GEAR_MASS)
+    ring = _loose("Ring", "ring", RING_USD, RING_MASS, FINE_COLLISION_CFG)
+    small_gear_1 = _loose("SmallGear1", "small_gear_1", SMALL_GEAR_USD, SMALL_GEAR_MASS)
+    small_gear_2 = _loose("SmallGear2", "small_gear_2", SMALL_GEAR_USD, SMALL_GEAR_MASS)
+    small_gear_3 = _loose("SmallGear3", "small_gear_3", SMALL_GEAR_USD, SMALL_GEAR_MASS)
+    center_gear = _loose("CenterGear", "center_gear", CENTER_GEAR_USD, CENTER_GEAR_MASS)
     nut_1 = _nut(1)
     nut_2 = _nut(2)
     nut_3 = _nut(3)

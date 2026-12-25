@@ -33,6 +33,15 @@ def _spawn_painted(color, prim_path, cfg, *args, **kwargs):
     return part
 
 
+def painted(color):
+    """Spawn function that paints a part in this color (linear RGB)."""
+
+    def spawn_painted(prim_path, cfg, *args, **kwargs):
+        return _spawn_painted(color, prim_path, cfg, *args, **kwargs)
+
+    return spawn_painted
+
+
 def spawn_held(prim_path, cfg, *args, **kwargs):
     """Part in the gripper: orange."""
 
